@@ -31,7 +31,7 @@ export default function Home() {
         ))}
         <div className="hero-inner">
           <div className="eyebrow">سه نسل اصالت در بازار زرگرها</div>
-          <h1>{s.store_name || "طلا فروشی مسلمی"}؛ جایی که طلا داستان می‌شود</h1>
+          <h1>{s.store_name || "طلافروشی مسلمی ملارد"}؛ جایی که طلا داستان می‌شود</h1>
           <p className="lead">هر قطعه با دست استادکاران ساخته می‌شود؛ عیار تضمینی، قیمت شفاف به نرخ روز و ضمانت بازخرید در تمام محصولات. حالا آنلاین هم بخرید.</p>
           <div className="hero-ctas">
             <Link to="/shop" className="btn btn-gold">خرید آنلاین</Link>

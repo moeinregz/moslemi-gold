@@ -97,6 +97,16 @@ ${img ? `<meta property="og:image" content="${esc(img)}">` : ""}
     }
     return { status: 404, head: `<title>محصول پیدا نشد | ${esc(s.store_name)}</title><meta name="robots" content="noindex">` };
   }
+  if (req.path === "/") {
+    const name = s.store_name;
+    const url = new URL("/", base).href;
+    const website = { "@context": "https://schema.org", "@type": "WebSite", name, url };
+    return { status: 200, head: `<title>${esc(name)}</title>
+<meta name="description" content="${esc(`${name}؛ فروش آنلاین طلا و جواهر با عیار تضمینی، قیمت به نرخ روز و ضمانت بازخرید.`)}">
+<meta property="og:site_name" content="${esc(name)}">
+<meta property="og:title" content="${esc(name)}">
+<script type="application/ld+json">${JSON.stringify(website).replace(/</g, "\\u003c")}</script>` };
+  }
   const noindex = /^\/(admin|checkout|account|cart|order|pay)/.test(req.path) ? `<meta name="robots" content="noindex">` : "";
   return { status: 200, head: `<title>${esc(s.store_name)} | ${esc(s.store_tagline)}</title>
 <meta name="description" content="${esc(`${s.store_name}؛ فروش آنلاین طلا و جواهر با عیار تضمینی، قیمت به نرخ روز و ضمانت بازخرید.`)}">
@@ -119,7 +129,7 @@ if (IS_PROD || fs.existsSync(path.join(DIST, "index.html"))) {
       res.setHeader("Cache-Control", "no-cache");
       const html = template();
       const { status, head } = await headFor(req);
-      res.status(status).type("html").send(html.replace("<!--app-head-->", head));
+      res.status(status).type("html").send(html.replace(/<!--app-head:start-->[\s\S]*?<!--app-head:end-->/, () => head));
     } catch (e) {
       next(e);
     }

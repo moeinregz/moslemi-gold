@@ -2,7 +2,7 @@ import { raw, many, now } from "./db.js";
 
 /** مقادیر پیش‌فرض همه‌ی تنظیمات. همه به‌صورت رشته ذخیره می‌شن. */
 export const DEFAULTS = {
-  store_name: "طلا فروشی مسلمی",
+  store_name: "طلافروشی مسلمی ملارد",
   store_tagline: "طلا و جواهر اصیل",
   store_phone: "۰۹۱۲۵۶۶۰۹۵۴",
   store_address: "کرج،شهرک ارم،جاده ملارد،خ گلستان یکم نبش کوچه بازار روز",
@@ -48,6 +48,7 @@ export async function getSettings() {
     const rows = await many("setting");
     const s = { ...DEFAULTS };
     for (const r of rows) s[r.key] = r.value;
+    if (s.store_name === "طلا فروشی مسلمی" || s.store_name === "طلافروشی مسلمی") s.store_name = DEFAULTS.store_name;
     cache = s;
     cacheAt = Date.now();
   }
