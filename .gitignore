@@ -5,3 +5,5 @@ data/*.db
 data/*.db-*
 data/uploads/*
 !data/uploads/.gitkeep
+
+.vercel/

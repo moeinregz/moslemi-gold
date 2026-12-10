@@ -10,6 +10,7 @@ export default function Channels() {
   const [busy, setBusy] = useState("");
   const [cats, setCats] = useState([]);
   const [catQ, setCatQ] = useState("");
+  const [selected, setSelected] = useState("");
   const [syncOut, setSyncOut] = useState(null);
   useEffect(() => {
     if (data) setF(data.values);
@@ -31,6 +32,24 @@ export default function Channels() {
       notify(e.message, true);
     }
     setBusy("");
+  }
+
+  async function syncBasalam() {
+    const total = { ok: 0, fail: 0, errors: [] };
+    let after = 0;
+    setSyncOut(null);
+    try {
+      do {
+        const batch = await call("/channels/basalam/sync-all", { method: "POST", body: { after } });
+        total.ok += batch.ok;
+        total.fail += batch.fail;
+        total.errors = [...total.errors, ...batch.errors].slice(0, 10);
+        setSyncOut({ ...total });
+        after = batch.nextAfter;
+      } while (after !== null);
+    } finally {
+      reload();
+    }
   }
 
   return (
@@ -62,11 +81,39 @@ export default function Channels() {
         </div>
 
         <div className="panel">
-          <div className="row"><h3 style={{ margin: 0 }}>فید عمومی (گوگل، دیجی‌کالا، اسنپ‌شاپ و…)</h3><span className="spacer" />{sw("google_feed_enabled")}</div>
-          <p className="small muted" style={{ margin: "12px 0" }}>فید XML استاندارد Google Merchant برای گوگل شاپینگ و هر مقایسه‌گری که فید XML می‌گیرد. فایل CSV برای ورود گروهی محصولات در پنل فروشندگی دیجی‌کالا، اسنپ‌شاپ، شیپور و سایر بازارها.</p>
+          <div className="row"><h3 style={{ margin: 0 }}>فید عمومی (XML و CSV)</h3><span className="spacer" />{sw("google_feed_enabled")}</div>
+          <p className="small muted" style={{ margin: "12px 0" }}>فید XML استاندارد Google Merchant برای گوگل شاپینگ و هر مقایسه‌گری که فید XML می‌گیرد. خروجی CSV برای انتقال دستی کاتالوگ.</p>
           <Field label="فید XML"><CopyBox value={data.feeds.xml} /></Field>
           <Field label="خروجی CSV (اکسل)"><CopyBox value={data.feeds.csv} /></Field>
           <Field label="نقشه‌ی سایت برای گوگل (Search Console)"><CopyBox value={data.feeds.sitemap} /></Field>
+        </div>
+
+        <div className="panel">
+          <h3>دیجی‌کالا و اسنپ‌مارکت</h3>
+          <Field label="محصول">
+            <select className="input" value={selected} onChange={(e) => setSelected(e.target.value)}>
+              <option value="">انتخاب محصول</option>
+              {data.products.map((product) => <option key={product.id} value={product.id}>{product.title}</option>)}
+            </select>
+          </Field>
+          {Object.entries({ digikala: "دیجی‌کالا", snappmarket: "اسنپ‌مارکت" }).map(([platform, title]) => {
+            const ready = data.marketplaces[platform];
+            const listing = data.products.find((product) => String(product.id) === selected)?.listings[platform];
+            return (
+              <div className="mt" key={platform}>
+                <div className="row">
+                  <b>{title}</b><span className="spacer" />
+                  <button type="button" className="btn btn-sm btn-outline" disabled={!selected || !ready || !!busy} onClick={() => run(platform, async () => {
+                    const result = await call(`/channels/marketplaces/${platform}/${selected}`, { method: "POST" });
+                    notify(result.message, !result.ok);
+                    reload();
+                  })}>{busy === platform ? "در حال ارسال…" : "ارسال یا به‌روزرسانی"}</button>
+                </div>
+                {listing && <p className={listing.ok ? "small muted" : "small"}>{listing.message}{listing.externalId && ` شناسه: ${listing.externalId}`}</p>}
+                {!ready && <p className="small muted">آدرس و توکن رابط API فروشنده هنوز روی سرور تنظیم نشده است.</p>}
+              </div>
+            );
+          })}
         </div>
 
         <div className="panel">
@@ -94,7 +141,7 @@ export default function Channels() {
           </div>
           <div className="row">
             <button type="button" className="btn btn-sm btn-outline" disabled={!!busy} onClick={() => run("b", async () => { await call("/channels", { method: "PUT", body: f }); const r = await call("/channels/basalam/test", { method: "POST" }); notify(r.message, !r.ok); reload(); })}>{busy === "b" ? "…" : "تست اتصال"}</button>
-            <button type="button" className="btn btn-sm btn-gold" disabled={!!busy || !data.basalam.ready} onClick={() => run("s", async () => { const r = await call("/channels/basalam/sync-all", { method: "POST" }); setSyncOut(r); reload(); })}>{busy === "s" ? "در حال ارسال…" : "ارسال / به‌روزرسانی همه‌ی محصولات"}</button>
+            <button type="button" className="btn btn-sm btn-gold" disabled={!!busy || !data.basalam.ready} onClick={() => run("s", syncBasalam)}>{busy === "s" ? "در حال ارسال…" : "ارسال / به‌روزرسانی همه‌ی محصولات"}</button>
           </div>
           {syncOut && <div className={`alert ${syncOut.fail ? "err" : "ok"} mt`}>{nf(syncOut.ok)} موفق، {nf(syncOut.fail)} ناموفق{syncOut.errors.map((e) => <div key={e} className="small">{e}</div>)}</div>}
           {data.errors.length > 0 && <div className="mt small">{data.errors.map((e) => <div key={e.id} style={{ color: "#f1a5a5" }}>{e.title}: {e.basalam_error}</div>)}</div>}

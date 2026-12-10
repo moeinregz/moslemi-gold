@@ -7,7 +7,8 @@
     "dev": "concurrently -n api,web -c yellow,cyan \"node --watch server/index.js\" \"vite\"",
     "build": "vite build",
     "start": "NODE_ENV=production node server/index.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "build:vercel": "npm run build && node scripts/build-vercel.js"
   },
   "engines": {
     "node": "22.x"
@@ -15,9 +16,10 @@
   "dependencies": {
     "express": "^4.22.3",
     "mongodb": "^6.10.0",
-    "multer": "^1.4.5-lts.1"
+    "multer": "^2.5.0"
   },
   "devDependencies": {
+    "@vercel/nft": "^1.11.22",
     "@vitejs/plugin-react": "^4.7.0",
     "concurrently": "^9.2.5",
     "react": "^18.3.1",

@@ -1,9 +1,7 @@
 import { Router } from "express";
 import multer from "multer";
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import { raw, one, many, count, insert, update, updateMany, remove, removeMany, like, now, UPLOAD_DIR } from "../db.js";
+import { raw, one, many, count, insert, update, updateMany, remove, removeMany, like, now } from "../db.js";
 import { getSettings, setSettings, DEFAULTS, num } from "../settings.js";
 import { priceProduct, tickerItems } from "../pricing.js";
 import { withCategory, slugify, imageUrl } from "../catalog.js";
@@ -12,6 +10,8 @@ import { gateway, GATEWAYS } from "../payments/index.js";
 import { siteUrl } from "../config.js";
 import { hashPassword, verifyPassword, PERMISSIONS, ROLES, tooManyAttempts, recordFail, clearFails } from "../auth.js";
 import { createSession, destroySession, currentAdmin, requireAdmin, killSessions, log } from "../sessions.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, imageType, deleteLegacyImage } from "../images.js";
+import { MARKETPLACES, configured, publishProduct } from "../channels/marketplaces.js";
 import * as basalam from "../channels/basalam.js";
 
 const r = Router();
@@ -150,7 +150,7 @@ const adminProduct = async (id) => {
   const row = await one("product", { id });
   if (!row) return null;
   const [p] = await withCategory([row]);
-  p.images = (await many("image", { product_id: id }, { sort: { sort: 1, id: 1 } })).map((i) => ({ id: i.id, filename: i.filename, url: imageUrl(i.filename) }));
+  p.images = (await many("image", { product_id: id }, { sort: { sort: 1, id: 1 }, projection: { id: 1, filename: 1, product_id: 1 } })).map((i) => ({ id: i.id, filename: i.filename, url: imageUrl(i.filename) }));
   p.specs = JSON.parse(p.specs || "[]");
   p.pricing = priceProduct(p, await getSettings());
   delete p.category_slug;
@@ -165,7 +165,7 @@ r.get("/products", requireAdmin("products"), wrap(async (req, res) => {
   if (req.query.status === "inactive") filter.active = 0;
   if (req.query.status === "out") filter.stock = { $lte: 0 };
   const rows = await withCategory(await many("product", filter, { sort: { id: -1 } }));
-  const imgs = await many("image", { product_id: { $in: rows.map((p) => p.id) } }, { sort: { sort: 1, id: 1 } });
+  const imgs = await many("image", { product_id: { $in: rows.map((p) => p.id) } }, { sort: { sort: 1, id: 1 }, projection: { id: 1, filename: 1, product_id: 1 } });
   const first = new Map();
   for (const i of imgs) if (!first.has(i.product_id)) first.set(i.product_id, i.filename);
   const s = await getSettings();
@@ -251,71 +251,55 @@ r.delete("/products/:id", requireAdmin("products"), wrap(async (req, res) => {
   const id = Number(req.params.id);
   const p = await one("product", { id }, { projection: { title: 1 } });
   if (!p) throw new HttpError(404, "محصول پیدا نشد.");
-  const files = await many("image", { product_id: id });
+  const files = await many("image", { product_id: id }, { projection: { filename: 1 } });
   await remove("product", { id });
   await removeMany("image", { product_id: id });
   // سفارش‌های قبلی می‌مونن؛ فقط ارجاع به محصول حذف‌شده خالی می‌شه
   await raw().updateMany({ t: "order", "items.product_id": id }, { $set: { "items.$[i].product_id": null } }, { arrayFilters: [{ "i.product_id": id }] });
-  for (const f of files) fs.rm(path.join(UPLOAD_DIR, f.filename), { force: true }, () => {});
+  await Promise.all(files.map((file) => deleteLegacyImage(file.filename)));
   await log(req, "حذف محصول", "product", id, p.title);
   res.json({ ok: true });
 }));
 
 // ---------- عکس محصول ----------
-const MIME_EXT = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif" };
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: UPLOAD_DIR,
-    filename: (req, file, cb) => cb(null, `${Date.now().toString(36)}-${crypto.randomBytes(8).toString("hex")}${MIME_EXT[file.mimetype] || ".bin"}`),
-  }),
-  limits: { fileSize: 8 * 1024 * 1024, files: 12 },
-  fileFilter: (req, file, cb) => cb(null, file.mimetype in MIME_EXT),
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_IMAGE_BYTES, files: process.env.VERCEL ? 1 : 12 },
+  fileFilter: (req, file, cb) => cb(null, Object.hasOwn(IMAGE_TYPES, file.mimetype)),
 });
-/** بررسی امضای واقعی فایل (فقط به پسوند اعتماد نمی‌کنیم) */
-function isRealImage(file) {
-  const b = Buffer.alloc(12);
-  const fd = fs.openSync(file, "r");
-  fs.readSync(fd, b, 0, 12, 0);
-  fs.closeSync(fd);
-  return (
-    (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) ||
-    b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ||
-    (b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP") ||
-    b.subarray(0, 4).toString() === "GIF8"
-  );
-}
 
 r.post("/products/:id/images", requireAdmin("products"), (req, res, next) =>
-  upload.array("images", 12)(req, res, (err) => {
-    if (err) return res.status(400).json({ error: err.code === "LIMIT_FILE_SIZE" ? "حجم هر عکس حداکثر ۸ مگابایت است." : "آپلود ناموفق بود: " + err.message });
+  upload.array("images", process.env.VERCEL ? 1 : 12)(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.code === "LIMIT_FILE_SIZE" ? "حجم هر عکس حداکثر ۴ مگابایت است." : "در هر درخواست یک عکس ارسال کنید." });
     next();
   }),
   wrap(async (req, res) => {
     const id = Number(req.params.id);
     const files = req.files || [];
-    const drop = () => files.forEach((f) => fs.rm(f.path, { force: true }, () => {}));
+    const valid = files.filter((file) => imageType(file.buffer) === file.mimetype);
+    if (!valid.length) throw new HttpError(400, "فقط عکس معتبر JPG، PNG، WEBP یا GIF قابل آپلود است.");
     if (!(await one("product", { id }, { projection: { id: 1 } }))) {
-      drop();
       throw new HttpError(404, "محصول پیدا نشد.");
     }
-    if (!files.length) throw new HttpError(400, "فقط عکس JPG، PNG، WEBP یا GIF قابل آپلود است.");
-    const bad = files.filter((f) => !isRealImage(f.path));
-    bad.forEach((f) => fs.rm(f.path, { force: true }, () => {}));
-    const good = files.filter((f) => !bad.includes(f));
     const last = await many("image", { product_id: id }, { sort: { sort: -1 }, limit: 1, projection: { sort: 1 } });
-    let sort = last.length ? last[0].sort : -1;
-    for (const f of good) await insert("image", { product_id: id, filename: f.filename, sort: ++sort, created_at: now() });
+    let sort = last[0]?.sort ?? -1;
+    for (const file of valid) {
+      await insert("image", {
+        product_id: id, filename: crypto.randomUUID() + IMAGE_TYPES[file.mimetype],
+        mime: file.mimetype, bytes: file.buffer, sort: ++sort, created_at: now(),
+      });
+    }
     await update("product", { id }, { $set: { updated_at: now(), updated_by: req.admin.name } });
-    await log(req, "آپلود عکس محصول", "product", id, `${good.length} عکس`);
+    await log(req, "آپلود عکس محصول", "product", id, `${valid.length} عکس`);
     const p = await adminProduct(id);
-    res.json({ images: p.images, warning: bad.length ? `${bad.length} فایل عکس معتبر نبود و رد شد.` : "" });
+    res.json({ images: p.images, warning: files.length === valid.length ? "" : "بعضی فایل‌ها عکس معتبر نبودند." });
   }));
 
 r.delete("/images/:imageId", requireAdmin("products"), wrap(async (req, res) => {
-  const img = await one("image", { id: Number(req.params.imageId) });
+  const img = await one("image", { id: Number(req.params.imageId) }, { projection: { id: 1, filename: 1, product_id: 1 } });
   if (!img) throw new HttpError(404, "عکس پیدا نشد.");
   await remove("image", { id: img.id });
-  fs.rm(path.join(UPLOAD_DIR, img.filename), { force: true }, () => {});
+  await deleteLegacyImage(img.filename);
   await log(req, "حذف عکس محصول", "product", img.product_id);
   res.json({ images: (await adminProduct(img.product_id)).images });
 }));
@@ -441,7 +425,7 @@ const STORE_KEYS = Object.keys(DEFAULTS).filter((k) => !GOLD_KEYS.includes(k) &&
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => k in obj).map((k) => [k, obj[k]]));
 
 r.get("/settings", requireAdmin("settings"), wrap(async (req, res) => {
-  res.json({ values: pick(await getSettings(), STORE_KEYS), gateways: GATEWAYS.map((g) => ({ id: g.id, title: g.title, callback: `${siteUrl()}/api/payment/callback/${g.id}` })) });
+  res.json({ values: pick(await getSettings(), STORE_KEYS), gatewayEnvironment: { zarinpal: !!process.env.ZARINPAL_MERCHANT_ID?.trim(), zibal: !!process.env.ZIBAL_MERCHANT_ID?.trim() }, gateways: GATEWAYS.map((g) => ({ id: g.id, title: g.title, callback: `${siteUrl()}/api/payment/callback/${g.id}` })) });
 }));
 r.put("/settings", requireAdmin("settings"), wrap(async (req, res) => {
   const vals = pick(req.body, STORE_KEYS);
@@ -459,7 +443,7 @@ r.post("/settings/test/:gateway", requireAdmin("settings"), wrap(async (req, res
 r.get("/channels", requireAdmin("channels"), wrap(async (req, res) => {
   const base = siteUrl();
   const s = await getSettings();
-  const prods = await many("product", {}, { projection: { id: 1, title: 1, basalam_id: 1, basalam_error: 1, basalam_synced_at: 1 } });
+  const prods = await many("product", {}, { projection: { id: 1, title: 1, basalam_id: 1, basalam_error: 1, basalam_synced_at: 1, marketplace_listings: 1 } });
   const withErr = prods.filter((p) => p.basalam_error != null);
   res.json({
     values: pick(s, CHANNEL_KEYS),
@@ -470,6 +454,8 @@ r.get("/channels", requireAdmin("channels"), wrap(async (req, res) => {
       csv: `${base}/feeds/products.csv`,
       sitemap: `${base}/sitemap.xml`,
     },
+    marketplaces: Object.fromEntries(Object.keys(MARKETPLACES).map((platform) => [platform, configured(platform)])),
+    products: prods.map(({ id, title, marketplace_listings }) => ({ id, title, listings: marketplace_listings || {} })),
     basalam: {
       ready: await basalam.basalamReady(),
       total: prods.length,
@@ -492,6 +478,16 @@ r.post("/channels/token/:which", requireAdmin("channels"), wrap(async (req, res)
   await log(req, "ساخت توکن فید", "settings", key);
   res.json({ token });
 }));
+r.post("/channels/marketplaces/:platform/:id", requireAdmin("channels", "products"), wrap(async (req, res) => {
+  const { platform } = req.params;
+  const id = Number(req.params.id);
+  if (!Object.hasOwn(MARKETPLACES, platform) || !Number.isSafeInteger(id) || id < 1) {
+    throw new HttpError(400, "بازارگاه یا شناسهٔ محصول نامعتبر است.");
+  }
+  const result = await publishProduct(platform, id);
+  await log(req, `ارسال محصول به ${MARKETPLACES[platform]}`, "product", id, result.message);
+  res.json(result);
+}));
 r.post("/channels/basalam/test", requireAdmin("channels"), wrap(async (req, res) => {
   const w = await basalam.whoAmI();
   if (w.ok && w.vendorId && !(await getSettings()).basalam_vendor_id) await setSettings({ basalam_vendor_id: w.vendorId });
@@ -504,7 +500,9 @@ r.post("/channels/basalam/sync/:id", requireAdmin("channels", "products"), wrap(
   res.json(out);
 }));
 r.post("/channels/basalam/sync-all", requireAdmin("channels"), wrap(async (req, res) => {
-  const out = await basalam.pushAll();
+  const after = Number(req.body?.after ?? 0);
+  if (!Number.isSafeInteger(after) || after < 0) throw new HttpError(400, "شناسهٔ ادامهٔ ارسال نامعتبر است.");
+  const out = await basalam.pushAll(after);
   await log(req, "همگام‌سازی همه‌ی محصولات با باسلام", "settings", "", `${out.ok} موفق، ${out.fail} ناموفق`);
   res.json(out);
 }));

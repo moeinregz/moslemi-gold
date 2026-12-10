@@ -2,7 +2,8 @@ import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, PORT, IS_PROD, siteUrl } from "./config.js";
-import { initDb, ping, UPLOAD_DIR } from "./db.js";
+import { initDb, ping } from "./db.js";
+import { readImage } from "./images.js";
 import { getSettings } from "./settings.js";
 import { getPublic } from "./catalog.js";
 import publicApi from "./routes/public.js";
@@ -10,19 +11,10 @@ import adminApi from "./routes/admin.js";
 import feeds from "./channels/feeds.js";
 
 const isMain = !!process.argv[1] && path.resolve(process.argv[1]) === path.join(ROOT, "server", "index.js");
-try {
-  await initDb(); // اتصال به MongoDB Atlas، ساخت ایندکس‌ها و داده‌ی اولیه
-  console.log("✓ MongoDB Atlas وصل شد");
-} catch (e) {
-  console.error("✗ اتصال به MongoDB برقرار نشد:", e.message);
-  console.error("  بررسی کنید: ۱) مقادیر MONGODB_* در .env  ۲) در Atlas بخش Network Access آی‌پی سرور مجاز باشد  ۳) نام کاربری/رمز درست باشد");
-  if (isMain) process.exit(1);
-  throw e;
-}
-
 export const app = express();
 app.disable("x-powered-by");
-if (process.env.TRUST_PROXY) app.set("trust proxy", Number(process.env.TRUST_PROXY) || true);
+const trustProxy = process.env.TRUST_PROXY ?? (process.env.VERCEL ? "1" : "0");
+if (trustProxy === "true" || /^\d+$/.test(trustProxy)) app.set("trust proxy", trustProxy === "true" ? true : Number(trustProxy));
 
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -43,6 +35,7 @@ app.use("/api", (req, res, next) => {
 
 app.get("/api/health", async (req, res) => {
   try {
+    await initDb();
     await ping();
     res.json({ ok: true });
   } catch {
@@ -50,7 +43,24 @@ app.get("/api/health", async (req, res) => {
   }
 });
 
-app.use("/uploads", express.static(UPLOAD_DIR, { maxAge: "30d", immutable: true, fallthrough: false }));
+app.use(async (req, res, next) => {
+  try {
+    await initDb();
+    next();
+  } catch {
+    res.status(503).json({ error: "اتصال به پایگاه داده برقرار نشد." });
+  }
+});
+app.get("/uploads/:filename", async (req, res, next) => {
+  try {
+    const image = await readImage(req.params.filename);
+    if (!image) return res.status(404).end();
+    res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
+    res.type(image.mime).send(image.bytes);
+  } catch (error) {
+    next(error);
+  }
+});
 app.use("/api/admin", (req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   next();
@@ -113,7 +123,7 @@ ${img ? `<meta property="og:image" content="${esc(img)}">` : ""}
 <meta property="og:title" content="${esc(s.store_name)}">${noindex}` };
 }
 
-if (IS_PROD || fs.existsSync(path.join(DIST, "index.html"))) {
+if (IS_PROD || process.env.VERCEL || fs.existsSync(path.join(DIST, "index.html"))) {
   // قالب HTML با هر build جدید دوباره خونده می‌شه (بدون نیاز به ری‌استارت)
   let cache = { mtime: 0, html: "" };
   const template = () => {
@@ -145,6 +155,14 @@ app.use((err, req, res, next) => {
 });
 
 if (isMain) {
+  try {
+    await initDb();
+  } catch {
+    console.error("اتصال MongoDB برقرار نشد. تنظیمات Atlas و دسترسی شبکه را بررسی کنید.");
+    process.exit(1);
+  }
   const name = (await getSettings()).store_name;
   app.listen(PORT, () => console.log(`✓ ${name} روی http://localhost:${PORT}  (SITE_URL=${siteUrl()})`));
 }
+
+export default app;

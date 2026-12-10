@@ -7,7 +7,7 @@ export const imageUrl = (filename) => `/uploads/${filename}`;
 
 async function imagesFor(ids) {
   if (!ids.length) return new Map();
-  const rows = await many("image", { product_id: { $in: ids } }, { sort: { sort: 1, id: 1 } });
+  const rows = await many("image", { product_id: { $in: ids } }, { sort: { sort: 1, id: 1 }, projection: { id: 1, filename: 1, product_id: 1 } });
   const m = new Map();
   for (const r of rows) {
     if (!m.has(r.product_id)) m.set(r.product_id, []);

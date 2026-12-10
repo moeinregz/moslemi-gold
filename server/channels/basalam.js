@@ -1,7 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
-import { one, many, update, now, UPLOAD_DIR } from "../db.js";
+import { one, many, update, now } from "../db.js";
 import { getSettings } from "../settings.js";
+import { readImage } from "../images.js";
 import { getById } from "../catalog.js";
 
 /**
@@ -20,8 +19,8 @@ const UNPUBLISHED = 3790;
 async function cfg() {
   const s = await getSettings();
   return {
-    base: (s.basalam_base_url || "https://openapi.basalam.com").trim().replace(/\/+$/, "").replace(/\/v1$/, ""),
-    token: (s.basalam_token || "").trim(),
+    base: ((process.env.BASALAM_TOKEN ? "" : s.basalam_base_url) || "https://openapi.basalam.com").trim().replace(/\/+$/, "").replace(/\/v1$/, ""),
+    token: (process.env.BASALAM_TOKEN || s.basalam_token || "").trim(),
     vendor: (s.basalam_vendor_id || "").trim(),
     category: (s.basalam_category_id || "").trim(),
     prepDays: Number(s.basalam_preparation_days || 2),
@@ -37,6 +36,8 @@ async function api(method, url, body) {
   const c = await cfg();
   const res = await fetch(c.base + url, {
     method,
+    redirect: "error",
+    signal: AbortSignal.timeout(8000),
     headers: { Authorization: `Bearer ${c.token}`, Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
@@ -52,14 +53,12 @@ function errText(j, status) {
 
 async function uploadPhoto(filename) {
   const c = await cfg();
-  const file = path.join(UPLOAD_DIR, path.basename(filename));
-  if (!fs.existsSync(file)) return null;
-  const ext = path.extname(file).toLowerCase();
-  const type = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+  const image = await readImage(filename);
+  if (!image) return null;
   const form = new FormData();
-  form.set("file", new Blob([fs.readFileSync(file)], { type }), path.basename(file));
+  form.set("file", new Blob([image.bytes], { type: image.mime }), filename);
   form.set("file_type", "product.photo");
-  const res = await fetch(c.base + "/v1/files", { method: "POST", headers: { Authorization: `Bearer ${c.token}`, Accept: "application/json" }, body: form });
+  const res = await fetch(c.base + "/v1/files", { method: "POST", headers: { Authorization: `Bearer ${c.token}`, Accept: "application/json" }, body: form, redirect: "error", signal: AbortSignal.timeout(8000) });
   const j = await res.json().catch(() => null);
   return res.ok && j?.id ? Number(j.id) : null;
 }
@@ -110,24 +109,36 @@ export async function pushProduct(productId) {
     return { ok: false, message: msg };
   }
   const id = String(r.json?.id ?? r.json?.data?.id ?? raw.basalam_id ?? "");
-  await update("product", { id: p.id }, { $set: { ...(id ? { basalam_id: id } : {}), basalam_synced_at: now(), basalam_error: null } });
+  if (!id) {
+    const message = "باسلام شناسهٔ محصول را برنگرداند. وضعیت کالا را در غرفه بررسی کنید.";
+    await update("product", { id: p.id }, { $set: { basalam_error: message } });
+    return { ok: false, message };
+  }
+  await update("product", { id: p.id }, { $set: { basalam_id: id, basalam_synced_at: now(), basalam_error: null } });
   return { ok: true, message: (isUpdate ? "در باسلام به‌روز شد." : "در غرفه‌ی باسلام ساخته شد.") + note };
 }
 
-export async function pushAll() {
-  const ids = await many("product", { $or: [{ active: 1 }, { basalam_id: { $ne: null } }] }, { projection: { id: 1, title: 1 }, sort: { id: 1 } });
+export async function pushAll(after = 0) {
+  const size = 3;
+  const ids = await many("product", {
+    id: { $gt: after }, $or: [{ active: 1 }, { basalam_id: { $ne: null } }],
+  }, { projection: { id: 1, title: 1 }, sort: { id: 1 }, limit: size + 1 });
   let ok = 0, fail = 0;
   const errors = [];
-  for (const { id, title } of ids) {
+  let stopped = false;
+  for (const { id, title } of ids.slice(0, size)) {
     const r = await pushProduct(id);
     if (r.ok) ok++;
     else {
       fail++;
       errors.push(`${title}: ${r.message}`);
-      if (/توکن|دسترسی|ارتباط/.test(r.message)) break;
+      if (/توکن|دسترسی|ارتباط/.test(r.message)) {
+        stopped = true;
+        break;
+      }
     }
   }
-  return { ok, fail, errors: errors.slice(0, 10) };
+  return { ok, fail, errors, nextAfter: !stopped && ids.length > size ? ids[size - 1].id : null };
 }
 
 export async function whoAmI() {

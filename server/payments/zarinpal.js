@@ -7,15 +7,17 @@ import { postJson, toRial } from "./util.js";
  */
 const host = (s) => (s.zarinpal_sandbox === "1" ? "https://sandbox.zarinpal.com" : "https://payment.zarinpal.com");
 
+const merchant = (s) => process.env.ZARINPAL_MERCHANT_ID?.trim() || s.zarinpal_merchant;
+
 export const zarinpal = {
   id: "zarinpal",
   title: "پرداخت آنلاین (زرین‌پال)",
   note: "همه‌ی کارت‌های عضو شتاب",
-  enabled: (s) => s.zarinpal_enabled === "1" && !!s.zarinpal_merchant,
+  enabled: (s) => s.zarinpal_enabled === "1" && !!merchant(s),
   async start(order, s, callbackUrl) {
     try {
       const { json } = await postJson(`${host(s)}/pg/v4/payment/request.json`, {
-        merchant_id: s.zarinpal_merchant,
+        merchant_id: merchant(s),
         amount: toRial(order.total),
         currency: "IRR",
         callback_url: callbackUrl,
@@ -34,7 +36,7 @@ export const zarinpal = {
     if (params.Authority !== order.payment_authority) return { ok: false, error: "شناسه‌ی پرداخت با سفارش نمی‌خواند." };
     try {
       const { json } = await postJson(`${host(s)}/pg/v4/payment/verify.json`, {
-        merchant_id: s.zarinpal_merchant,
+        merchant_id: merchant(s),
         amount: toRial(order.total),
         authority: order.payment_authority,
       });
@@ -48,7 +50,7 @@ export const zarinpal = {
   async test(s, callbackUrl) {
     try {
       const { json } = await postJson(`${host(s)}/pg/v4/payment/request.json`, {
-        merchant_id: s.zarinpal_merchant, amount: 10000, currency: "IRR", callback_url: callbackUrl, description: "تست اتصال",
+        merchant_id: merchant(s), amount: 10000, currency: "IRR", callback_url: callbackUrl, description: "تست اتصال",
       });
       if (json?.data?.code === 100) return { ok: true, message: `مرچنت کد معتبر است${s.zarinpal_sandbox === "1" ? " (حالت تست)" : ""}.` };
       return { ok: false, message: `زرین‌پال خطا داد: ${JSON.stringify(json?.errors || json)}` };

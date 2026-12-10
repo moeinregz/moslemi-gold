@@ -23,6 +23,21 @@ function preview(f, rate18, vatP) {
   return { rate, gold: r(gold), labor: r(labor), profit: r(profit), tax: r(tax), price: r(gold + labor + profit + tax + Number(f.stone_price || 0)) };
 }
 
+async function uploadProductImages(call, productId, files, setImages) {
+  const failures = [];
+  for (const file of files) {
+    const form = new FormData();
+    form.append("images", file);
+    try {
+      const result = await call(`/products/${productId}/images`, { method: "POST", form });
+      setImages(result.images);
+    } catch (error) {
+      failures.push(`${file.name} — ${error.message}`);
+    }
+  }
+  return failures;
+}
+
 function Images({ productId, images, setImages, pending, setPending }) {
   const { call, notify } = useAdmin();
   const input = useRef();
@@ -33,16 +48,9 @@ function Images({ productId, images, setImages, pending, setPending }) {
     files = [...files].filter((f) => f.type.startsWith("image/"));
     if (!files.length) return;
     if (!productId) return setPending([...pending, ...files]);
-    const form = new FormData();
-    files.forEach((f) => form.append("images", f));
     setBusy(true);
-    try {
-      const r = await call(`/products/${productId}/images`, { method: "POST", form });
-      setImages(r.images);
-      notify(r.warning || `${nf(files.length)} عکس آپلود شد ✓`, !!r.warning);
-    } catch (e) {
-      notify(e.message, true);
-    }
+    const failures = await uploadProductImages(call, productId, files, setImages);
+    notify(failures.join(" | ") || `${nf(files.length)} عکس آپلود شد ✓`, !!failures.length);
     setBusy(false);
   }
   async function remove(img) {
@@ -138,13 +146,9 @@ export default function ProductEdit() {
     try {
       const body = { ...f, images: undefined };
       const saved = isNew ? await call("/products", { method: "POST", body }) : await call(`/products/${id}`, { method: "PUT", body });
-      if (pending.length) {
-        const form = new FormData();
-        pending.forEach((p) => form.append("images", p));
-        await call(`/products/${saved.id}/images`, { method: "POST", form }).catch((e2) => notify(e2.message, true));
-        setPending([]);
-      }
-      notify("ذخیره شد ✓");
+      const failures = await uploadProductImages(call, saved.id, pending, (images) => { saved.images = images; });
+      setPending([]);
+      notify(failures.length ? `محصول ذخیره شد. ${failures.join(" | ")}` : "ذخیره شد ✓", !!failures.length);
       if (isNew) nav(`/admin/products/${saved.id}`, { replace: true });
       else setF(saved);
     } catch (e2) {

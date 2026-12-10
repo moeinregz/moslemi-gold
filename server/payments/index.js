@@ -9,7 +9,7 @@ const mock = {
   id: "mock",
   title: "درگاه آزمایشی",
   note: "فقط برای تست؛ پول واقعی جابه‌جا نمی‌شه",
-  enabled: (s) => s.mock_enabled === "1",
+  enabled: (s) => s.mock_enabled === "1" && (!process.env.VERCEL || process.env.ENABLE_TEST_PAYMENTS === "1"),
   async start(order, s, callbackUrl) {
     const authority = `MOCK-${order.code}-${Date.now()}`;
     return { ok: true, authority, url: `/pay/mock?order=${encodeURIComponent(order.code)}&authority=${encodeURIComponent(authority)}&cb=${encodeURIComponent(callbackUrl)}` };

@@ -76,7 +76,7 @@ export default function Settings() {
             <div className="panel">
               <h3>زرین‌پال</h3>
               {sw("zarinpal_enabled", "فعال")}
-              <Field label="مرچنت کد (۳۶ کاراکتر)"><input className="input ltr" value={f.zarinpal_merchant} onChange={set("zarinpal_merchant")} /></Field>
+              {data.gatewayEnvironment?.zarinpal ? <p className="small muted">مرچنت زرین‌پال از متغیر محیطی سرور خوانده می‌شود.</p> : <Field label="مرچنت کد (۳۶ کاراکتر)"><input className="input ltr" value={f.zarinpal_merchant} onChange={set("zarinpal_merchant")} /></Field>}
               {sw("zarinpal_sandbox", "حالت تست (sandbox)")}
               <Field label="آدرس بازگشت"><CopyBox value={cb("zarinpal")} /></Field>
               <T id="zarinpal" />
@@ -85,7 +85,7 @@ export default function Settings() {
             <div className="panel">
               <h3>زیبال</h3>
               {sw("zibal_enabled", "فعال")}
-              <Field label="مرچنت" hint="برای تست کلمه‌ی zibal را وارد کنید"><input className="input ltr" value={f.zibal_merchant} onChange={set("zibal_merchant")} /></Field>
+              {data.gatewayEnvironment?.zibal ? <p className="small muted">مرچنت زیبال از متغیر محیطی سرور خوانده می‌شود.</p> : <Field label="مرچنت" hint="برای تست کلمه‌ی zibal را وارد کنید"><input className="input ltr" value={f.zibal_merchant} onChange={set("zibal_merchant")} /></Field>}
               <Field label="آدرس بازگشت"><CopyBox value={cb("zibal")} /></Field>
               <T id="zibal" />
               <button type="button" className="btn btn-sm btn-outline" onClick={() => runTest("zibal")}>تست اتصال</button>

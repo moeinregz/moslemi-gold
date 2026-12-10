@@ -6,7 +6,7 @@ import { hashPassword } from "./auth.js";
 
 export const DATA_DIR = path.join(ROOT, "data");
 export const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+if (!process.env.VERCEL) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 export const now = () => new Date().toISOString();
 
@@ -46,8 +46,9 @@ export function initDb() {
       coll = client.db(dbName).collection(collName);
       await ensureIndexes();
       await seed();
-    })().catch((e) => {
-      ready = null;
+    })().catch(async (e) => {
+      await client?.close().catch(() => {});
+      client = coll = ready = null;
       throw e;
     });
   }
@@ -87,6 +88,7 @@ async function ensureIndexes() {
     c.createIndex({ t: 1, phone: 1 }, { name: "t_phone" }),
     c.createIndex({ t: 1, customer_id: 1 }, { name: "t_customer" }),
     c.createIndex({ t: 1, status: 1, created_at: -1 }, { name: "t_status_created" }),
+    c.createIndex({ t: 1, filename: 1 }, { name: "t_filename", partialFilterExpression: { filename: { $exists: true } } }),
     c.createIndex({ t: 1, product_id: 1, sort: 1 }, { name: "t_product_sort" }),
     c.createIndex({ t: 1, kind: 1, subject_id: 1 }, { name: "t_session_subject" }),
     c.createIndex({ t: 1, created_at: -1 }, { name: "t_created" }),
@@ -172,6 +174,9 @@ const productBase = (t) => ({
 
 async function seed() {
   if (await count("user")) return;
+  if (process.env.VERCEL && (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 12)) {
+    throw new Error("برای راه‌اندازی اولیه در Vercel رمز مدیر با حداقل ۱۲ نویسه تنظیم کنید.");
+  }
   const t = now();
   try {
     await insert("user", {

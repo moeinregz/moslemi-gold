@@ -9,15 +9,17 @@ import { postJson, toRial } from "./util.js";
  */
 const API = "https://gateway.zibal.ir";
 
+const merchant = (s) => process.env.ZIBAL_MERCHANT_ID?.trim() || s.zibal_merchant;
+
 export const zibal = {
   id: "zibal",
   title: "پرداخت آنلاین (زیبال)",
   note: "همه‌ی کارت‌های عضو شتاب",
-  enabled: (s) => s.zibal_enabled === "1" && !!s.zibal_merchant,
+  enabled: (s) => s.zibal_enabled === "1" && !!merchant(s),
   async start(order, s, callbackUrl) {
     try {
       const { json } = await postJson(`${API}/v1/request`, {
-        merchant: s.zibal_merchant,
+        merchant: merchant(s),
         amount: toRial(order.total),
         callbackUrl,
         orderId: order.code,
@@ -34,7 +36,7 @@ export const zibal = {
     if (params.success !== "1") return { ok: false, error: "پرداخت لغو شد یا ناموفق بود." };
     if (String(params.trackId) !== String(order.payment_authority)) return { ok: false, error: "شناسه‌ی پرداخت با سفارش نمی‌خواند." };
     try {
-      const { json } = await postJson(`${API}/v1/verify`, { merchant: s.zibal_merchant, trackId: Number(order.payment_authority) });
+      const { json } = await postJson(`${API}/v1/verify`, { merchant: merchant(s), trackId: Number(order.payment_authority) });
       if (json && (json.result === 100 || json.result === 201)) {
         if (json.amount && Number(json.amount) !== toRial(order.total)) return { ok: false, error: "مبلغ پرداخت‌شده با سفارش یکی نیست." };
         return { ok: true, ref: String(json.refNumber || json.trackId || order.payment_authority), meta: { card: json.cardNumber } };
@@ -46,7 +48,7 @@ export const zibal = {
   },
   async test(s, callbackUrl) {
     try {
-      const { json } = await postJson(`${API}/v1/request`, { merchant: s.zibal_merchant, amount: 10000, callbackUrl, orderId: `TEST-${Date.now()}` });
+      const { json } = await postJson(`${API}/v1/request`, { merchant: merchant(s), amount: 10000, callbackUrl, orderId: `TEST-${Date.now()}` });
       if (json?.result === 100) return { ok: true, message: "مرچنت زیبال معتبر است." };
       return { ok: false, message: `زیبال خطا داد: ${json?.message || json?.result}` };
     } catch {
